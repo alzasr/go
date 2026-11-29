@@ -7,7 +7,8 @@
 watchdog выполняет действие `action`: например, завершает программу или
 перезапускает зависшую службу.
 
-Один `Watchdog` контролирует одну службу.
+Один `Watchdog` контролирует одну службу. `Service` управляет набором
+watchdog: создаёт их по имени и останавливает все сразу.
 
 ## Использование
 
@@ -48,6 +49,64 @@ if err != nil {
 }
 ```
 
+## Сервис watchdog
+
+`Service` управляет набором watchdog: по имени возвращает уже созданный
+watchdog или создаёт новый, а также останавливает все сразу. У всех watchdog
+сервиса общий `timeout` и общий `action` по умолчанию; настройки и action
+конкретного watchdog можно переопределить в конструкторе сервиса.
+
+Отдельную конфигурацию для конкретного имени задают опциями
+`WithWatchdogOptions` и `WithWatchdogAction`:
+
+```go
+svc, err := watchdog.NewService(5*time.Second, restartWatchdog,
+	// настройки по умолчанию для всех watchdog
+	watchdog.WithDefaultOptions(watchdog.WithLogger(logger)),
+	// отдельный логгер только для payments
+	watchdog.WithWatchdogOptions("payments", watchdog.WithLogger(paymentsLogger)),
+	// отдельный action только для payments
+	watchdog.WithWatchdogAction("payments", restartPayments),
+)
+if err != nil {
+	log.Fatal(err)
+}
+
+payments := svc.GetOrCreate("payments")
+billing := svc.GetOrCreate("billing")
+
+if err := payments.Start(); err != nil {
+	log.Fatal(err)
+}
+if err := billing.Start(); err != nil {
+	log.Fatal(err)
+}
+
+defer svc.StopAll() // останавливает все watchdog сервиса
+```
+
+* `NewService` проверяет `timeout` и `action` и возвращает `ErrInvalidTimeout`
+  или `ErrNilAction`, поэтому `GetOrCreate(name)` не возвращает ошибок.
+* `GetOrCreate` принимает только имя и возвращает один и тот же `*Watchdog`
+  для одного имени. Пустое имя — обычный ключ: создаётся watchdog без названия.
+* Все watchdog сервиса используют общий `timeout` и `action` по умолчанию,
+  заданные в `NewService`. Для конкретного имени action переопределяется
+  опцией `WithWatchdogAction`, а настройки — опцией `WithWatchdogOptions`.
+* `WithWatchdogAction(name, action)` заменяет action по умолчанию для
+  указанного имени; если опция задана несколько раз, действует последняя.
+  `nil`-action приводит к `ErrNilAction` при создании сервиса.
+* Имя watchdog — ключ в сервисе: опция `WithName` в настройках сервиса не может
+  его изменить.
+* `WithDefaultOptions` задаёт настройки всех watchdog, а
+  `WithWatchdogOptions(name, ...)` — дополнительные настройки только для
+  указанного имени. nil-опции игнорируются; если настройка задана несколько
+  раз, действует последняя.
+* `StopAll` останавливает все watchdog и дожидается завершения их служебных
+  горутин. Watchdog остаются в сервисе, поэтому после `StopAll` их можно снова
+  запустить через `Start`. Повторный и конкурентный вызов безопасен.
+* Сервис безопасен для одновременного использования из нескольких горутин: для
+  одного имени всегда создаётся один watchdog.
+
 ## Поведение
 
 * Таймаут отсчитывается от запуска `Start` и заново — от каждого подтверждения
@@ -71,6 +130,12 @@ if err != nil {
 
 Настройки задаются опциями в конструкторе. По умолчанию название не задано, а
 логгер ничего не делает.
+
+В `Service` настройки задаются опциями `WithDefaultOptions` и
+`WithWatchdogOptions`, а название watchdog всегда равно имени, под которым он
+создан в сервисе. `timeout` задаётся аргументом `NewService` и общий для всех
+watchdog, а `action` можно переопределить для конкретного имени опцией
+`WithWatchdogAction`.
 
 | Опция | Настройка | По умолчанию |
 | --- | --- | --- |
@@ -144,13 +209,19 @@ if err != nil {
 | `Heartbeat()` | подтверждение работоспособности службы, не блокирует |
 | `Stop()` | остановка контроля, ожидание завершения служебной горутины |
 | `IsRunning() bool` | контролируется ли служба в данный момент |
+| `NewService(timeout, action, opts ...ServiceOption) (*Service, error)` | создание сервиса watchdog; `ErrInvalidTimeout` при `timeout <= 0`, `ErrNilAction` при `action == nil` (в том числе для именованного action) |
+| `WithDefaultOptions(opts ...Option) ServiceOption` | настройки watchdog по умолчанию для всех |
+| `WithWatchdogOptions(name, opts ...Option) ServiceOption` | дополнительные настройки watchdog с указанным именем |
+| `WithWatchdogAction(name, action) ServiceOption` | action для watchdog с указанным именем; заменяет action по умолчанию |
+| `(*Service).GetOrCreate(name) *Watchdog` | получить существующий или создать новый watchdog; ошибок не возвращает |
+| `(*Service).StopAll()` | остановить все watchdog сервиса |
 
 ## Ошибки
 
 | Ошибка | Когда возвращается |
 | --- | --- |
-| `ErrInvalidTimeout` | `timeout` не положительный (при создании) |
-| `ErrNilAction` | `action` равен `nil` (при создании) |
+| `ErrInvalidTimeout` | `timeout` не положительный (при создании watchdog или сервиса) |
+| `ErrNilAction` | `action` равен `nil` в `NewWatchdog`, `NewService` или `WithWatchdogAction` |
 | `ErrAlreadyRunning` | повторный `Start` без предварительного `Stop` |
 
 `ErrTimeoutIsOver` не возвращается методами watchdog: при срабатывании в него

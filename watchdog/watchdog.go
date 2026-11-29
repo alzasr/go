@@ -18,7 +18,7 @@ var (
 type Watchdog struct {
 	timeout  time.Duration
 	action   Action
-	settings settings
+	settings watchdogSettings
 
 	beats atomic.Pointer[chan struct{}]
 
@@ -42,15 +42,20 @@ func NewWatchdog(timeout time.Duration, action Action, opts ...Option) (*Watchdo
 		}
 	}
 
+	return newWatchdog(timeout, action, settings), nil
+}
+
+// newWatchdog создаёт watchdog из уже проверенных параметров и настроек.
+func newWatchdog(timeout time.Duration, action Action, settings watchdogSettings) *Watchdog {
 	return &Watchdog{
 		timeout:  timeout,
 		action:   action,
 		settings: settings,
-	}, nil
+	}
 }
 
 func (w *Watchdog) Name() string {
-	return w.settings.Name
+	return w.settings.name
 }
 
 func (w *Watchdog) Start() error {
@@ -145,10 +150,10 @@ func (w *Watchdog) info(msg string) {
 	if w.Name() != "" {
 		msg = fmt.Sprintf("%s: %s", w.Name(), msg)
 	}
-	w.settings.Logger.Info(msg)
+	w.settings.logger.Info(msg)
 }
 
 func (w *Watchdog) error(err error) {
 	err = w.wrapErr(err)
-	w.settings.Logger.Error(err)
+	w.settings.logger.Error(err)
 }

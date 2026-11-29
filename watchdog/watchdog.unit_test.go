@@ -324,19 +324,19 @@ func TestWatchdogErrorContainsName(t *testing.T) {
 
 func TestNewWatchdogDefaultLogger(t *testing.T) {
 	w := newTestWatchdog(t, func() {})
-	assert.IsType(t, noopLogger{}, w.settings.Logger, "по умолчанию логгер ничего не делает")
+	assert.IsType(t, noopLogger{}, w.settings.logger, "по умолчанию логгер ничего не делает")
 
 	// nil-логгер не отключает логгер по умолчанию
 	w = newTestWatchdog(t, func() {}, WithLogger(nil))
-	assert.IsType(t, noopLogger{}, w.settings.Logger)
+	assert.IsType(t, noopLogger{}, w.settings.logger)
 
 	// nil-логгер не сбрасывает логгер, заданный ранее
 	logger := &recordingLogger{}
 	w = newTestWatchdog(t, func() {}, WithLogger(logger), WithLogger(nil))
-	assert.Same(t, logger, w.settings.Logger)
+	assert.Same(t, logger, w.settings.logger)
 
 	w = newTestWatchdog(t, func() {}, WithLogger(logger))
-	assert.Same(t, logger, w.settings.Logger, "заданный логгер сохраняется в настройках")
+	assert.Same(t, logger, w.settings.logger, "заданный логгер сохраняется в настройках")
 }
 
 func TestWatchdogLogsLifecycle(t *testing.T) {
