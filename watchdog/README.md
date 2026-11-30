@@ -22,9 +22,6 @@ w, err := watchdog.NewWatchdog(5*time.Second, func() {
 if err != nil {
 	log.Fatal(err)
 }
-if err := w.Start(); err != nil {
-	log.Fatal(err)
-}
 defer w.Stop()
 
 for {
@@ -32,6 +29,9 @@ for {
 	w.Heartbeat() // подтверждаем, что служба работает штатно
 }
 ```
+
+`NewWatchdog` сразу запускает контроль. Чтобы создать watchdog без запуска,
+передайте `watchdog.WithAutoStart(false)` и вызовите `Start` вручную.
 
 Перезапуск службы: после срабатывания контроль останавливается, поэтому действие
 может само запустить его заново:
@@ -52,9 +52,9 @@ if err != nil {
 ## Сервис watchdog
 
 `Service` управляет набором watchdog: по имени возвращает уже созданный
-watchdog или создаёт новый, а также останавливает все сразу. У всех watchdog
-сервиса общий `timeout` и общий `action` по умолчанию; настройки и action
-конкретного watchdog можно переопределить в конструкторе сервиса.
+watchdog или создаёт и сразу запускает новый, а также останавливает все сразу.
+У всех watchdog сервиса общий `timeout` и общий `action` по умолчанию; настройки
+и action конкретного watchdog можно переопределить в конструкторе сервиса.
 
 Отдельную конфигурацию для конкретного имени задают опциями
 `WithWatchdogOptions` и `WithWatchdogAction`:
@@ -75,12 +75,9 @@ if err != nil {
 payments := svc.GetOrCreate("payments")
 billing := svc.GetOrCreate("billing")
 
-if err := payments.Start(); err != nil {
-	log.Fatal(err)
-}
-if err := billing.Start(); err != nil {
-	log.Fatal(err)
-}
+// watchdog уже запущены: GetOrCreate создаёт их с автозапуском
+payments.Heartbeat()
+billing.Heartbeat()
 
 defer svc.StopAll() // останавливает все watchdog сервиса
 ```
@@ -89,6 +86,10 @@ defer svc.StopAll() // останавливает все watchdog сервиса
   или `ErrNilAction`, поэтому `GetOrCreate(name)` не возвращает ошибок.
 * `GetOrCreate` принимает только имя и возвращает один и тот же `*Watchdog`
   для одного имени. Пустое имя — обычный ключ: создаётся watchdog без названия.
+* Новый watchdog запускается автоматически. Отключить автозапуск можно опцией
+  `WithAutoStart(false)`: глобально — через
+  `WithDefaultOptions(WithAutoStart(false))`, для отдельного имени — через
+  `WithWatchdogOptions(name, WithAutoStart(false))`.
 * Все watchdog сервиса используют общий `timeout` и `action` по умолчанию,
   заданные в `NewService`. Для конкретного имени action переопределяется
   опцией `WithWatchdogAction`, а настройки — опцией `WithWatchdogOptions`.
@@ -109,8 +110,11 @@ defer svc.StopAll() // останавливает все watchdog сервиса
 
 ## Поведение
 
-* Таймаут отсчитывается от запуска `Start` и заново — от каждого подтверждения
-  `Heartbeat`.
+* По умолчанию watchdog запускается сразу при создании (`NewWatchdog` или
+  `GetOrCreate`). Опция `WithAutoStart(false)` создаёт watchdog остановленным;
+  запустить его можно методом `Start`.
+* Таймаут отсчитывается от запуска контроля (автоматического или через `Start`)
+  и заново — от каждого подтверждения `Heartbeat`.
 * Действие выполняется ровно один раз: если служба не подтвердила
   работоспособность, текущий запуск останавливается и вызывается `action`. Для
   продолжения контроля нужно вызвать `Start` снова — это можно сделать прямо в
@@ -128,8 +132,8 @@ defer svc.StopAll() // останавливает все watchdog сервиса
 
 ## Настройки
 
-Настройки задаются опциями в конструкторе. По умолчанию название не задано, а
-логгер ничего не делает.
+Настройки задаются опциями в конструкторе. По умолчанию название не задано,
+логгер ничего не делает, а watchdog запускается автоматически при создании.
 
 В `Service` настройки задаются опциями `WithDefaultOptions` и
 `WithWatchdogOptions`, а название watchdog всегда равно имени, под которым он
@@ -139,8 +143,9 @@ watchdog, а `action` можно переопределить для конкр�
 
 | Опция | Настройка | По умолчанию |
 | --- | --- | --- |
-| `WithName(name)` | `Settings.Name` — название подконтрольной службы | не задано |
-| `WithLogger(logger)` | `Settings.Logger` — логгер сообщений watchdog (`nil` игнорируется) | логгер, который ничего не делает |
+| `WithName(name)` | название подконтрольной службы | не задано |
+| `WithLogger(logger)` | логгер сообщений watchdog (`nil` игнорируется) | логгер, который ничего не делает |
+| `WithAutoStart(enabled)` | автоматический запуск watchdog при создании | `true` |
 
 Название попадает в текст ошибок и сообщений логгера (например,
 `payments: watchdog: already running`) и доступно через `Watchdog.Name`:
@@ -201,19 +206,20 @@ if err != nil {
 
 | Метод | Назначение |
 | --- | --- |
-| `NewWatchdog(timeout, action, opts ...Option) (*Watchdog, error)` | создание watchdog; `ErrInvalidTimeout` при `timeout <= 0`, `ErrNilAction` при `action == nil` |
+| `NewWatchdog(timeout, action, opts ...Option) (*Watchdog, error)` | создание и запуск watchdog; `ErrInvalidTimeout` при `timeout <= 0`, `ErrNilAction` при `action == nil` |
 | `WithName(name) Option` | настройка: название подконтрольной службы |
 | `WithLogger(logger) Option` | настройка: логгер сообщений watchdog |
+| `WithAutoStart(enabled) Option` | настройка: запускать watchdog сразу при создании (`true` по умолчанию) |
 | `Name() string` | название подконтрольной службы, заданное опцией |
-| `Start() error` | запуск контроля, при повторном вызове — `ErrAlreadyRunning` |
+| `Start() error` | запуск контроля; при автозапуске вызывать не нужно, при повторном вызове — `ErrAlreadyRunning` |
 | `Heartbeat()` | подтверждение работоспособности службы, не блокирует |
 | `Stop()` | остановка контроля, ожидание завершения служебной горутины |
 | `IsRunning() bool` | контролируется ли служба в данный момент |
-| `NewService(timeout, action, opts ...ServiceOption) (*Service, error)` | создание сервиса watchdog; `ErrInvalidTimeout` при `timeout <= 0`, `ErrNilAction` при `action == nil` (в том числе для именованного action) |
-| `WithDefaultOptions(opts ...Option) ServiceOption` | настройки watchdog по умолчанию для всех |
-| `WithWatchdogOptions(name, opts ...Option) ServiceOption` | дополнительные настройки watchdog с указанным именем |
-| `WithWatchdogAction(name, action) ServiceOption` | action для watchdog с указанным именем; заменяет action по умолчанию |
-| `(*Service).GetOrCreate(name) *Watchdog` | получить существующий или создать новый watchdog; ошибок не возвращает |
+| `NewService(timeout, action, opts ...serviceOption) (*Service, error)` | создание сервиса watchdog; `ErrInvalidTimeout` при `timeout <= 0`, `ErrNilAction` при `action == nil` (в том числе для именованного action) |
+| `WithDefaultOptions(opts ...Option) serviceOption` | настройки watchdog по умолчанию для всех |
+| `WithWatchdogOptions(name, opts ...Option) serviceOption` | дополнительные настройки watchdog с указанным именем |
+| `WithWatchdogAction(name, action) serviceOption` | action для watchdog с указанным именем; заменяет action по умолчанию |
+| `(*Service).GetOrCreate(name) *Watchdog` | получить существующий или создать и запустить новый watchdog; ошибок не возвращает |
 | `(*Service).StopAll()` | остановить все watchdog сервиса |
 
 ## Ошибки

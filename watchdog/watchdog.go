@@ -27,6 +27,8 @@ type Watchdog struct {
 	done chan struct{} // закрывается по завершении служебной горутины
 }
 
+// NewWatchdog создаёт watchdog и, если автозапуск не отключён, сразу
+// запускает контроль.
 func NewWatchdog(timeout time.Duration, action Action, opts ...Option) (*Watchdog, error) {
 	if timeout <= 0 {
 		return nil, ErrInvalidTimeout
@@ -42,7 +44,14 @@ func NewWatchdog(timeout time.Duration, action Action, opts ...Option) (*Watchdo
 		}
 	}
 
-	return newWatchdog(timeout, action, settings), nil
+	w := newWatchdog(timeout, action, settings)
+	if settings.autoStart {
+		if err := w.Start(); err != nil {
+			return nil, err
+		}
+	}
+
+	return w, nil
 }
 
 // newWatchdog создаёт watchdog из уже проверенных параметров и настроек.

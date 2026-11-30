@@ -12,6 +12,10 @@ import (
 func newTestService(t *testing.T, timeout time.Duration, action Action, opts ...serviceOption) *Service {
 	t.Helper()
 
+	// по умолчанию автозапуск отключён, чтобы тесты могли проверить Start/Stop;
+	// тесты автозапуска задают WithAutoStart(true)
+	opts = append([]serviceOption{WithDefaultOptions(WithAutoStart(false))}, opts...)
+
 	svc, err := NewService(timeout, action, opts...)
 	require.NoError(t, err)
 	require.NotNil(t, svc)
@@ -76,6 +80,32 @@ func TestServiceGetOrCreate(t *testing.T) {
 	require.NotNil(t, other)
 	assert.NotSame(t, w, other)
 	assert.Equal(t, "billing", other.Name())
+}
+
+func TestServiceAutoStartOnCreate(t *testing.T) {
+	rec := newRecorder()
+	svc, err := NewService(testTimeout, rec.action)
+	require.NoError(t, err)
+	t.Cleanup(svc.StopAll)
+
+	w := svc.GetOrCreate("payments")
+
+	assert.True(t, w.IsRunning(), "watchdog запускается при создании")
+	require.True(t, rec.wait(t, testWait), "автозапущенный watchdog должен выполнить action")
+}
+
+func TestServiceWatchdogAutoStartOptions(t *testing.T) {
+	svc, err := NewService(testTimeout, func() {},
+		WithWatchdogOptions("billing", WithAutoStart(false)),
+	)
+	require.NoError(t, err)
+	t.Cleanup(svc.StopAll)
+
+	payments := svc.GetOrCreate("payments")
+	billing := svc.GetOrCreate("billing")
+
+	assert.True(t, payments.IsRunning(), "по умолчанию watchdog запускается при создании")
+	assert.False(t, billing.IsRunning(), "автозапуск можно отключить для конкретного имени")
 }
 
 func TestServiceGetOrCreateEmptyName(t *testing.T) {

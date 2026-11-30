@@ -66,6 +66,10 @@ func (s *Service) GetOrCreate(name string) *Watchdog {
 
 	w := newWatchdog(s.timeout, action, settings)
 	s.watchdogs[name] = w
+	if settings.autoStart {
+		// новый watchdog ещё не запущен, поэтому Start не может вернуть ошибку
+		_ = w.Start()
+	}
 
 	return w
 }

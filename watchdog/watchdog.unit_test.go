@@ -92,8 +92,11 @@ func (l *recordingLogger) messages() []logRecord {
 }
 
 // newTestWatchdog создаёт watchdog с тестовым таймаутом или прерывает тест.
+// По умолчанию автозапуск отключён, чтобы тесты могли проверить Start/Stop;
+// тесты автозапуска задают WithAutoStart(true).
 func newTestWatchdog(t *testing.T, action Action, opts ...Option) *Watchdog {
 	t.Helper()
+	opts = append([]Option{WithAutoStart(false)}, opts...)
 	w, err := NewWatchdog(testTimeout, action, opts...)
 	require.NoError(t, err)
 	return w
@@ -285,9 +288,42 @@ func TestNewWatchdogInvalidArgs(t *testing.T) {
 		})
 	}
 
-	w, err := NewWatchdog(testTimeout, func() {})
+	w, err := NewWatchdog(testTimeout, func() {}, WithAutoStart(false))
 	assert.NoError(t, err)
 	assert.NotNil(t, w)
+}
+
+func TestWatchdogAutoStartOnCreation(t *testing.T) {
+	rec := newRecorder()
+	w, err := NewWatchdog(testTimeout, rec.action)
+	require.NoError(t, err)
+	t.Cleanup(w.Stop)
+
+	assert.True(t, w.IsRunning(), "watchdog запускается сразу при создании")
+	require.True(t, rec.wait(t, testWait), "автозапущенный watchdog должен выполнить action")
+}
+
+func TestWatchdogAutoStartDisabled(t *testing.T) {
+	rec := newRecorder()
+	w, err := NewWatchdog(testTimeout, rec.action, WithAutoStart(false))
+	require.NoError(t, err)
+	t.Cleanup(w.Stop)
+
+	assert.False(t, w.IsRunning())
+	assert.False(t, rec.wait(t, 2*testTimeout), "без автозапуска действие не выполняется")
+
+	require.NoError(t, w.Start())
+	assert.True(t, w.IsRunning())
+	require.True(t, rec.wait(t, testWait))
+}
+
+func TestWatchdogAutoStartEnabledByOption(t *testing.T) {
+	// хелпер newTestWatchdog по умолчанию отключает автозапуск; опция должна
+	// вернуть его обратно
+	w := newTestWatchdog(t, func() {}, WithAutoStart(true))
+	t.Cleanup(w.Stop)
+
+	assert.True(t, w.IsRunning())
 }
 
 func TestNewWatchdogSettings(t *testing.T) {
