@@ -5,14 +5,18 @@ import (
 	"fmt"
 )
 
-// Logger принимает ошибки, которые политики записывают в журнал. Реализация
-// должна быть безопасна для одновременного вызова из нескольких горутин.
+// Logger принимает сообщения, которые политики и WorkerWithCursor записывают в
+// журнал. Реализация должна быть безопасна для одновременного вызова из
+// нескольких горутин.
 type Logger interface {
+	Info(msg string)
 	Error(err error)
 }
 
 // noopLogger - логгер по умолчанию: сообщения никуда не выводятся.
 type noopLogger struct{}
+
+func (noopLogger) Info(string) {}
 
 func (noopLogger) Error(error) {}
 

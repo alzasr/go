@@ -43,10 +43,18 @@ func (p *recordingPolicy) records() []Failure {
 	return append([]Failure(nil), p.failures...)
 }
 
-// recordingLogger запоминает ошибки, переданные LogPolicy.
+// recordingLogger запоминает сообщения, переданные политикам и работам.
 type recordingLogger struct {
-	mu   sync.Mutex
-	errs []error
+	mu    sync.Mutex
+	infos []string
+	errs  []error
+}
+
+func (l *recordingLogger) Info(msg string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.infos = append(l.infos, msg)
 }
 
 func (l *recordingLogger) Error(err error) {
@@ -54,6 +62,13 @@ func (l *recordingLogger) Error(err error) {
 	defer l.mu.Unlock()
 
 	l.errs = append(l.errs, err)
+}
+
+func (l *recordingLogger) messages() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return append([]string(nil), l.infos...)
 }
 
 func (l *recordingLogger) errors() []error {

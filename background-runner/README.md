@@ -30,6 +30,10 @@ import (
 // stdLogger адаптирует стандартный логгер к интерфейсу Logger.
 type stdLogger struct{ l *log.Logger }
 
+func (s stdLogger) Info(msg string) {
+	s.l.Print("INFO: ", msg)
+}
+
 func (s stdLogger) Error(err error) {
 	s.l.Print("ERROR: ", err)
 }
@@ -188,9 +192,13 @@ runner, err := backgroundrunner.NewRunner(
 
 ```go
 type Logger interface {
+	Info(msg string)
 	Error(err error)
 }
 ```
+
+`WorkerWithCursor` использует `Info` для сообщений о ходе обработки и `Error`
+для ошибок работы. `LogPolicy` и `RestartPolicy` используют только `Error`.
 
 ### Перезапуск
 

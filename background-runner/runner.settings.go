@@ -45,7 +45,7 @@ func WithStopTimeout(timeout time.Duration) Option {
 	return func(s *settings) {
 		if timeout < 0 {
 			timeout = 0
-		} 
+		}
 		s.stopTimeout = timeout
 	}
 }

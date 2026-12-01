@@ -3,6 +3,7 @@ package backgroundrunner
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -33,9 +34,14 @@ type WorkerWithCursor[T any] struct {
 	job    WorkerWithCursorJob[T]
 	logger Logger
 	cfg    WokerWithCursorConfig
-	done   chan (struct{})
+
+	mu     sync.Mutex
+	done   chan struct{}
+	cancel context.CancelFunc
 }
 
+// NewRatingSender создаёт WorkerWithCursor с указанными зависимостями и
+// настройками. nil-логгер заменяется логгером, который ничего не делает.
 func NewRatingSender[T any](
 	name string,
 	locker WorkerWithCursorLocker[T],
@@ -43,13 +49,16 @@ func NewRatingSender[T any](
 	logger Logger,
 	cfg WokerWithCursorConfig,
 ) *WorkerWithCursor[T] {
+	if logger == nil {
+		logger = noopLogger{}
+	}
+
 	return &WorkerWithCursor[T]{
-		name,
-		locker,
-		job,
-		logger,
-		cfg,
-		nil,
+		name:   name,
+		locker: locker,
+		job:    job,
+		logger: logger,
+		cfg:    cfg,
 	}
 }
 
@@ -58,23 +67,45 @@ func (rs *WorkerWithCursor[T]) Name() string {
 }
 
 func (rs *WorkerWithCursor[T]) Run(ctx context.Context) error {
+	rs.mu.Lock()
 	if rs.done != nil {
+		rs.mu.Unlock()
 		return ErrAlreadyRunning
 	}
 
-	done := make(chan (struct{}))
+	done := make(chan struct{})
+	runCtx, cancel := context.WithCancel(ctx)
 	rs.done = done
+	rs.cancel = cancel
+	rs.mu.Unlock()
+
+	defer func() {
+		rs.mu.Lock()
+		if rs.done == done {
+			rs.done = nil
+			rs.cancel = nil
+		}
+		rs.mu.Unlock()
+		cancel()
+	}()
 
 	for {
 		rs.info("interation start")
 
 		select {
-		case <-ctx.Done():
+		case <-runCtx.Done():
+			rs.info("interation stop")
+			return nil
 		case <-done:
+			rs.info("interation stop")
 			return nil
 		default:
-			err := rs.locker.WithLock(ctx, rs.workWithCursor)
+			err := rs.locker.WithLock(runCtx, rs.workWithCursor)
 			if err != nil {
+				rs.info("interation stop")
+				if ctx.Err() != nil || runCtx.Err() != nil {
+					return nil
+				}
 				return fmt.Errorf("with lock: %w", err)
 			}
 		}
@@ -83,11 +114,22 @@ func (rs *WorkerWithCursor[T]) Run(ctx context.Context) error {
 	}
 }
 
-// Stop не потокобезопасно.
+// Stop потокобезопасен и идемпотентен. Он прерывает текущую операцию и
+// заставляет Run вернуть управление.
 func (rs *WorkerWithCursor[T]) Stop() {
+	rs.mu.Lock()
 	done := rs.done
+	cancel := rs.cancel
 	rs.done = nil
-	close(done)
+	rs.cancel = nil
+	rs.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		close(done)
+	}
 }
 
 func (rs *WorkerWithCursor[T]) workWithCursor(
@@ -104,7 +146,7 @@ func (rs *WorkerWithCursor[T]) workWithCursor(
 	}
 
 	nextCursor, processed, err := rs.job.Do(ctx, *cursor)
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
 		rs.error(fmt.Errorf("send: %w", err))
 	}
 
